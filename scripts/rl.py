@@ -9,7 +9,8 @@ import fire
 import numpy as np
 from sb3_contrib.ppo_mask import MaskablePPO
 from stable_baselines3.common.callbacks import BaseCallback
-
+import sys
+sys.path.append('/data/datasets/private/cameron/zsh/alphagen')
 from alphagen.data.expression import *
 from alphagen.data.parser import ExpressionParser
 from alphagen.models.linear_alpha_pool import LinearAlphaPool, MseAlphaPool
@@ -88,10 +89,21 @@ class CustomCallback(BaseCallback):
         if self.chat_session is not None:
             self._try_use_llm()
 
+        # 记录Alpha池相关指标
         self.logger.record('pool/size', self.pool.size)
-        self.logger.record('pool/significant', (np.abs(self.pool.weights[:self.pool.size]) > 1e-4).sum())
+        significant_count = (np.abs(self.pool.weights[:self.pool.size]) > 1e-4).sum()
+        self.logger.record('pool/significant', significant_count)
         self.logger.record('pool/best_ic_ret', self.pool.best_ic_ret)
         self.logger.record('pool/eval_cnt', self.pool.eval_cnt)
+        
+        # 记录权重统计信息
+        if self.pool.size > 0:
+            weights = np.abs(self.pool.weights[:self.pool.size])
+            self.logger.record('pool/weights_mean', weights.mean())
+            self.logger.record('pool/weights_max', weights.max())
+            self.logger.record('pool/weights_min', weights.min())
+        
+        # 记录测试集指标
         n_days = sum(calculator.data.n_days for calculator in self.test_calculators)
         ic_test_mean, rank_ic_test_mean = 0., 0.
         for i, test_calculator in enumerate(self.test_calculators, start=1):
@@ -102,6 +114,11 @@ class CustomCallback(BaseCallback):
             self.logger.record(f'test/rank_ic_{i}', rank_ic_test)
         self.logger.record(f'test/ic_mean', ic_test_mean)
         self.logger.record(f'test/rank_ic_mean', rank_ic_test_mean)
+        
+        # 记录LLM使用统计
+        if self.chat_session is not None:
+            self.logger.record('llm/use_count', self.llm_use_count)
+        
         self.save_checkpoint()
 
     def save_checkpoint(self):
@@ -191,7 +208,7 @@ def run_single_experiment(
     save_path = os.path.join("./out/results", name_prefix)
     os.makedirs(save_path, exist_ok=True)
 
-    device = torch.device("cuda:0")
+    device = torch.device("cpu")
     close = Feature(FeatureType.CLOSE)
     target = Ref(close, -20) / close - 1
 
